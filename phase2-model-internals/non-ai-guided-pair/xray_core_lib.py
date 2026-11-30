@@ -10,6 +10,8 @@ import torch
 import torchvision
 import torchxrayvision as xrv
 
+import mplcursors
+
 import matplotlib.pyplot as plt
 from matplotlib import cm as mpl_cm
 from matplotlib.colors import Normalize
@@ -51,6 +53,7 @@ __all__ = [
     "visualize_space_prediction_scores_traces", "visualize_space_prediction_scores",
     "visualize_classification_outcome_traces", "visualize_classification_outcome",
     "create_viewer", "create_subplot_for_visualization_fn",
+    "compute_feature_space_from_model",
 ]
 
 # ---------------------------------------------------------------------------
@@ -80,6 +83,14 @@ DATASET_XRAYTORCH_CLASS = xrv.datasets.CheX_Dataset
 HTML_OUTPUT_FOLDER = "html_plots/r0"
 
 PROJECTION_METHODS = ["PCA", "t-SNE", "UMAP", "S-UMAP"]
+
+DENSENET_LAYERS = [
+        "denseblock1", "transition1",
+        "denseblock2", "transition2",
+        "denseblock3", "transition3",
+        "denseblock4", "norm5",
+    ]
+FEATURE_LEVELS = ["pixel", *DENSENET_LAYERS, "features", "logits", "scores"]
 
 
 # ---------------------------------------------------------------------------
@@ -504,24 +515,27 @@ def show_confusion_roc_pr_curves(
 
 class Downprojector:
     """Projects a feature matrix to 2D and caches the results.
-
-    ``image_features`` must be 2D, e.g. ``ctx.flat_features()``.
     """
 
-    def __init__(self, image_features: np.ndarray, random_state: int = RANDOM_STATE):
+    def __init__(self, random_state: int = RANDOM_STATE):
         self.projection_cache: dict = {}
-        self.image_features = image_features
+        self.feature_space_cache: dict = {}
         self.random_state = random_state
 
-    def get_feature_matrix(self, feature_space: str = "feature") -> np.ndarray:
-        return self.image_features
+    def add_feature_space(self, feature_space: np.ndarray, feature_space_name: str):
+        self.feature_space_cache[feature_space_name] = feature_space
 
-    def prepare_pca_features(self, feature_space: str = "feature") -> dict:
-        cache_key = f"{feature_space}_pca"
+    def get_feature_matrix(self, feature_space_name: str = "feature") -> np.ndarray:
+        assert feature_space_name in self.feature_space_cache.keys(), f"could not find space {feature_space_name}"
+        return self.feature_space_cache[feature_space_name]
+
+    def prepare_pca_features(self, feature_space_name: str = "feature") -> dict:
+        cache_key = f"{feature_space_name}_pca"
         if cache_key in self.projection_cache:
             return self.projection_cache[cache_key]
 
-        X = self.get_feature_matrix(feature_space)
+        X = self.get_feature_matrix(feature_space_name)
+
         # Keep at most 50 dimensions before expensive non-linear reduction.
         n_components = min(50, X.shape[0], X.shape[1])
         pca = PCA(n_components=n_components, random_state=self.random_state)
@@ -541,8 +555,9 @@ class Downprojector:
 
     def calculate_projection(
         self,
-        feature_space: str,
+        feature_space_name: str,
         method: str,
+        feature_space: np.ndarray | None = None,
         target_labels: Optional[np.ndarray] = None,
         label_name: Optional[str] = None,
         dataset_label_to_index_map: Optional[dict[str, int]] = None,
@@ -550,19 +565,22 @@ class Downprojector:
         # Only supervised UMAP depends on the label; unsupervised methods are
         # cached once regardless of which pathology is selected.
         if method == "S-UMAP":
-            cache_key = f"{feature_space}_{method}_{label_name}"
+            cache_key = f"{feature_space_name}_{method}_{label_name}"
         else:
-            cache_key = f"{feature_space}_{method}"
+            cache_key = f"{feature_space_name}_{method}"
 
         if cache_key in self.projection_cache:
             return self.projection_cache[cache_key]
 
+        if feature_space_name not in self.feature_space_cache and feature_space is not None:
+            self.feature_space_cache[feature_space_name] = feature_space
+
         if method == "PCA":
-            X = self.get_feature_matrix(feature_space)
+            X = self.get_feature_matrix(feature_space_name)
             embedding = PCA(n_components=2, random_state=self.random_state).fit_transform(X)
 
         elif method == "t-SNE":
-            X_pca = self.prepare_pca_features(feature_space)["data"]
+            X_pca = self.prepare_pca_features(feature_space_name)["data"]
             # t-SNE requires perplexity < number of samples.
             perplexity = min(30, max(5, (X_pca.shape[0] - 1) // 3))
             embedding = TSNE(
@@ -574,7 +592,7 @@ class Downprojector:
             ).fit_transform(X_pca)
 
         elif method == "UMAP":
-            X_pca = self.prepare_pca_features(feature_space)["data"]
+            X_pca = self.prepare_pca_features(feature_space_name)["data"]
             embedding = self._umap(X_pca.shape[0]).fit_transform(X_pca)
 
         elif method == "S-UMAP":
@@ -585,7 +603,7 @@ class Downprojector:
             if dataset_label_to_index_map is None:
                 raise ValueError("Supervised UMAP needs dataset_label_to_index_map")
 
-            X_pca = self.prepare_pca_features(feature_space)["data"]
+            X_pca = self.prepare_pca_features(feature_space_name)["data"]
             Y = target_labels[:, dataset_label_to_index_map[label_name]]
             embedding = self._umap(X_pca.shape[0]).fit_transform(X_pca, Y)
 
@@ -594,6 +612,11 @@ class Downprojector:
 
         self.projection_cache[cache_key] = embedding
         return embedding
+
+def build_down_projector_from_feature_space(feature_space, feature_space_name: str) -> Downprojector:
+    pro = Downprojector()
+    pro.add_feature_space(feature_space, feature_space_name)
+    return pro
 
 
 
@@ -893,6 +916,68 @@ def visualize_classification_outcome(data: XRayVisualizationData, show: bool = T
         data.projection_method, "Classification Outcome", show,
     )
 
+def visualize_age_traces(
+    data: XRayVisualizationData, ax=None, colorbar: bool = True, cmap_name: str = "plasma"
+) -> list:
+    ax = plt.gca() if ax is None else ax
+    ages = np.asarray(data.dataset_ages, dtype=float)
+    known_age = ages >= 0
+
+    # Same age range in every subplot, so colours can be compared across pathologies
+    if known_age.any():
+        norm = Normalize(vmin=ages[known_age].min(), vmax=ages[known_age].max())
+    else:
+        norm = Normalize(vmin=0, vmax=100)
+    cmap = plt.get_cmap(cmap_name)
+
+    artists = []
+    for category, mask in _gender_finding_categories(data).items():
+        status, sex = category.split(" · ")
+        alpha = 0.75 if status == "Finding present" else 0.25
+        m = mask & known_age
+        artist = _scatter(
+            ax, data, m, category,
+            c=ages[m],
+            cmap=cmap,
+            norm=norm,
+            marker=_SEX_SYMBOLS[sex],
+            s=_MARKER_SIZE,
+            alpha=alpha,
+            linewidths=0,
+        )
+
+        artist.legend_proxy = Line2D(
+            [], [], ls="", marker=_SEX_SYMBOLS[sex], color="gray",
+            alpha=max(alpha, 0.5), markersize=7, label=category,
+        )
+        artists.append(artist)
+
+    # Patients whose age could not be read
+    unknown = ~known_age
+    if unknown.any():
+        artists.append(_scatter(
+            ax, data, unknown, "Age unknown",
+            color="lightgray", marker="x", s=_MARKER_SIZE, alpha=0.6, linewidths=0.8,
+        ))
+
+    if colorbar:  # only one colour bar per axes
+        ax.figure.colorbar(
+            mpl_cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax,
+            label="Patient age (years)", shrink=0.75, aspect=25,
+        )
+    return artists
+
+
+def visualize_age(data: XRayVisualizationData, show: bool = True):
+    fig, ax = _new_scatter_figure()
+    artists = visualize_age_traces(data, ax=ax)
+    return _finish_scatter_figure(
+        fig, ax, artists,
+        f"{data.projection_method} Projection Colored by Patient Age – {data.selected_pathology}",
+        data.projection_method, "Pathology Status and Gender", show,
+    )
+
+
 
 # ---------------------------------------------------------------------------
 # Interactive viewer (requires Jupyter + ipywidgets)
@@ -1038,3 +1123,90 @@ def create_subplot_for_visualization_fn(
     if show:
         plt.show()
     return fig
+
+# ---------------------------------------------------------------------------
+# 11 Extract Embeddings from model
+# ---------------------------------------------------------------------------
+
+def compute_feature_space_from_model(
+            model,
+            level: str,
+            image_features: np.ndarray,
+            batch_size: int = 32,
+            device=DEVICE,
+    ) -> np.ndarray:
+        if level not in FEATURE_LEVELS:
+            raise ValueError(f"Unknown level {level!r}; choose one of {FEATURE_LEVELS}")
+
+        if level == "pixel":
+            return image_features.reshape(len(image_features), -1)
+
+        model.eval()
+        if device is None:
+            device = next(model.parameters()).device
+
+        images = torch.as_tensor(image_features, dtype=torch.float32).reshape(-1, 1, 224, 224)
+
+        # Intermediate layers: capture the layer's output with a forward hook.
+        captured = {}
+        hook = None
+        if level in DENSENET_LAYERS:
+            layer = getattr(model.features, level)
+            hook = layer.register_forward_hook(
+                lambda _module, _inp, out: captured.__setitem__("out", out)
+            )
+
+        outputs = []
+        try:
+            with torch.no_grad():
+                for start in range(0, len(images), batch_size):
+                    batch = images[start:start + batch_size].to(device)
+
+                    if level in DENSENET_LAYERS:
+                        model.features(batch)  # only run the conv trunk, as far as needed
+                        out = captured["out"]
+                        out = torch.nn.functional.adaptive_avg_pool2d(out, 1).flatten(1)
+                    elif level == "features":
+                        out = model.features2(batch)
+                    elif level == "logits":
+                        out = model.classifier(model.features2(batch))
+                    else:  # "scores"
+                        out = model(batch)
+
+                    outputs.append(out.cpu().numpy())
+        finally:
+            if hook is not None:
+                hook.remove()
+
+        return np.concatenate(outputs, axis=0).astype(np.float32)
+
+
+def create_false_positive_pd_frame(xrayContext: XRayContext) ->  pd.DataFrame:
+    print(len(xrayContext.dataset))
+    meta = pd.DataFrame()
+    rows = []
+    for j, pathology in enumerate(xrayContext.pathologies):
+        truth = np.asarray(xrayContext.labels[:, j], dtype=float)
+        score = np.asarray(xrayContext.scores[:, j], dtype=float)
+        valid = np.isfinite(truth) & np.isfinite(score) & np.isin(truth, [0, 1])
+        pred = (score >= xrayContext.threshold).astype(int)
+        outcome = np.where((truth == 0) & (pred == 1), "False Positive",
+                np.where((truth == 1) & (pred == 0), "False Negative",
+                np.where((truth == 1) & (pred == 1), "True Positive", "True Negative")))
+        tmp = pd.DataFrame({
+            "sample_idx": np.arange(len(truth)),  # lets you join back to images/metadata
+            "Pathology": pathology,               # scalar broadcasts correctly here
+            "y_true": truth,
+            "score": score,
+            "y_pred": pred,
+            "Outcome": outcome,
+        })
+        rows.append(tmp.loc[valid])
+
+    experiment_df = pd.concat(rows, ignore_index=True)
+    wide = experiment_df.pivot(index="sample_idx", columns="Pathology",
+                    values=["score", "y_true", "y_pred", "Outcome"])
+    # flatten the column MultiIndex: ("score", "Effusion") -> "score_Effusion"
+    wide.columns = [f"{v}_{p}" for v, p in wide.columns]
+    wide = wide.reset_index()
+    return wide
