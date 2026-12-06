@@ -171,7 +171,6 @@ def get_patient_age(dataset) -> np.ndarray:
 
 
 def get_dataset_views(dataset) -> np.ndarray:
-    """Lower-cased view strings, e.g. 'ap' / 'pa'."""
     metadata = _metadata(dataset)
     column = "AP/PA" if "AP/PA" in metadata else "View Position"
     return metadata[column].map(lambda v: str(v).strip().lower()).to_numpy()
@@ -182,11 +181,6 @@ def create_image_feature_space_and_label(
     dataset_pathologies: list[str],
     dataset_label_indices_map: Optional[dict[str, int]] = None,
 ):
-    """Return ``(images[N, 224, 224] float32, labels[N, n_pathologies])``.
-
-    NaN labels are replaced with 0. Labels are reordered to match
-    ``dataset_pathologies``.
-    """
     if dataset_label_indices_map is None:
         dataset_label_indices_map = {n: i for i, n in enumerate(dataset_pathologies)}
 
@@ -282,7 +276,7 @@ class XRayContext:
     gender: np.ndarray                  # (N,)
     ages: np.ndarray                    # (N,)
     views: np.ndarray                   # (N,)
-    scores: np.ndarray                  # (N, n_pathologies), dataset order
+    scores: np.ndarray                  # (N, n_pathologies)
     threshold: float = THRESHOLD
     predictions: np.ndarray = field(init=False)
 
@@ -294,7 +288,7 @@ class XRayContext:
         self.predictions = (self.scores >= threshold).astype(int)
 
     def flat_features(self) -> np.ndarray:
-        """Images flattened to ``(N, 224*224)`` for the Downprojector."""
+        #Images flattened to ``(N, 224*224)`` for the Downprojector.
         return self.image_features.reshape(len(self.image_features), -1)
 
 
@@ -312,11 +306,6 @@ def build_context(
     device: torch.device = DEVICE,
     verbose: bool = True,
 ) -> XRayContext:
-    """Run the notebook's full load → align → predict pipeline.
-
-    ``sample_with_replacement=True`` reproduces the notebook exactly (it can
-    pick the same image more than once); set ``False`` for unique images.
-    """
     rng = np.random.default_rng(random_state)
 
     if model is None:
@@ -980,9 +969,9 @@ def visualize_age(data: XRayVisualizationData, show: bool = True):
 
 
 # ---------------------------------------------------------------------------
-# Interactive viewer (requires Jupyter + ipywidgets)
+# Interactive viewer
 # ---------------------------------------------------------------------------
-
+# (requires Jupyter + ipywidgets)
 def create_viewer(
     ctx: XRayContext,
     downprojector: Downprojector,
@@ -1070,10 +1059,6 @@ def create_subplot_for_visualization_fn(
     output_file: str = "pathology_comparison.png",
     dpi: int = 150,
 ):
-    """One row per pathology, one column per ``*_traces`` function.
-
-    ``output_file`` can be any format matplotlib supports (.png, .pdf, .svg).
-    """
     pathologies = ctx.pathologies if pathologies is None else pathologies
     n_rows, n_cols = len(pathologies), len(visualization_fns)
 
@@ -1183,7 +1168,6 @@ def compute_feature_space_from_model(
 
 def create_false_positive_pd_frame(xrayContext: XRayContext) ->  pd.DataFrame:
     print(len(xrayContext.dataset))
-    meta = pd.DataFrame()
     rows = []
     for j, pathology in enumerate(xrayContext.pathologies):
         truth = np.asarray(xrayContext.labels[:, j], dtype=float)
