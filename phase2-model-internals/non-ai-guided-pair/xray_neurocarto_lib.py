@@ -185,7 +185,7 @@ def activation_map_iou(
         union = batch_union if union is None else union + batch_union
     return (inter / union.clamp(min=1.0)).cpu().numpy()
 
-
+# Cluster neurons within each layer; returns one row per neuron.
 def cluster_neurons(
     ctx: XRayContext,
     atlas: NeuronAtlas,
@@ -193,7 +193,6 @@ def cluster_neurons(
     min_map_iou: float = 0.5,
     **iou_kwargs,
 ) -> pd.DataFrame:
-    """Cluster neurons within each layer; returns one row per neuron."""
 
     # Two neurons can only be merged if they share top images
     # (stage 1, ``min_top_jaccard``); among those, average-linkage clustering
@@ -522,7 +521,7 @@ class NeuronExplorer:
 
         # First part - scatter plot of the neuron embedings ( downprojected )
         self.fig.update_layout(
-            width=1000, height=800, template="plotly_white",
+            width=1200, height=1000, template="plotly_white",
             margin=dict(l=10, r=10, t=40, b=10),
             xaxis_title="UMAP 1", yaxis_title="UMAP 2",
             legend=dict(itemsizing="constant"),
@@ -534,7 +533,7 @@ class NeuronExplorer:
         self.profile.add_bar(name="neuron")
         self.profile.add_bar(name="cluster mean")
         self.profile.update_layout(
-            width=1000, height=800, template="plotly_white", barmode="group",
+            width=1200, height=1000, template="plotly_white", barmode="group",
             margin=dict(l=10, r=10, t=40, b=10),
             yaxis_title="prevalence in top images − overall",
             title_text="Click a neuron",
