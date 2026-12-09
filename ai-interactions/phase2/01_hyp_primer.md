@@ -6,15 +6,15 @@
 
 # 1. Prompt
 
-We have arrived in Phase II, and our pair is now the AI-aided pair. Please read all documents, the Phase I notebook (it may be the base for Phase II) and the new slides. We have read all lecture and lab slides ourselves, but we want you to have the context.
+We have arrived in Phase II, and our pair is now the AI-aided pair. Please read our project documents and the Phase I notebook (it may be the base for Phase II). We have worked through the lecture and lab material ourselves; now we want to discuss with you which techniques are relevant for Phase II.
 
-Tell us which slides, labs, topics and tools are now relevant for Phase II and which methods we will use. How does this relate to other deep-learning topics, such as time series, tabular data, sequence models and contrastive / self-supervised learning?
+Tell us which topics, techniques and tools from the course are now relevant for Phase II and which methods we will use. How does this relate to other deep-learning topics, such as time series, tabular data, sequence models and contrastive / self-supervised learning?
 
 We want to know how and when to use each method, and what it buys us (accuracy, robustness, failure-mode detection, …).
 
 # 2. AI Response
 
-1. The AI named the core material: Lab 04 (projections, similarity heatmaps, top-activating examples, layer comparison, explanation disagreement), Lectures 04–05 (Grad-CAM with sanity checks, k-NN examples, Network Dissection), Lab 03 (AI4VIS) and the final-presentation guide.
+1. The AI mapped the course techniques to our project: Lab 04 (projections, similarity heatmaps, top-activating examples, layer comparison, explanation disagreement), Lectures 04–05 (Grad-CAM with sanity checks, k-NN examples, Network Dissection), Lab 03 (AI4VIS) and the final-presentation guide.
 2. The AI found three model facts in the library code that decide which techniques are cheap or exact for us:
    - all 11 outputs read one 1024-number vector h through one linear layer;
    - so the class activation map (CAM) of the last block is an exact split of each logit;

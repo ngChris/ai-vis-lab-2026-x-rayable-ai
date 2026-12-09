@@ -6,12 +6,12 @@
 - Deadline is Wed 09.12, 23:59. You submit a 10-minute recorded talk, the deck, code for both pairs and AI records for both phases.
 - Course rule: agree on a common direction with the other pair, then work separately and keep your pipelines different.
 
-## 1. Which slides matter now
+## 1. Which course topics matter now
 
 | Priority | Source | What you take from it |
 |---|---|---|
 | Core | Lab 04, Phase II Practical | Representation projections. Distance/similarity heatmaps, because projection distorts distances; cluster in high-dim space, not on the 2D map. Neurons through their top-activating examples. Activations averaged per class/group. Layer-by-layer comparison. Local → global strategies. Explanation disagreement. |
-| Core | Lecture 04 (p.44–54) + Lecture 05 | Grad-CAM / vanilla gradients plus their caveats (sanity checks). k-NN examples in latent vs. input space, prototypes and criticisms, Network Dissection. In the mushroom study, k-NN explanations were the only ones with a significant effect on users. |
+| Core | Lecture 04 + Lecture 05 | Grad-CAM / vanilla gradients plus their caveats (sanity checks). k-NN examples in latent vs. input space, prototypes and criticisms, Network Dissection. In the mushroom study, k-NN explanations were the only ones with a significant effect on users. |
 | Core | Final Presentation Content PDF | Phase II questions must come from Phase I. State what internal information you used and how you extracted it. ≥ 2 techniques per pair. Disagreement between explanation techniques is welcome. Show the findings on the visualizations. |
 | Core (new for you) | Lab 03, AI4VIS | The five ways to use GenAI: transform data, design collaborator, critique, steer, interpret. AI-derived data is never ground truth: check a sample. |
 | Supporting | Lecture 04 (PDP/ICE, LIME, SHAP) | LIME and SHAP are candidates for a second attribution method. |
