@@ -21,6 +21,7 @@ from sklearn.metrics import roc_auc_score
 
 from xray_core_lib import RANDOM_STATE, XRayContext
 
+# public names
 __all__ = [
     "ModelInternals", "extract_internals",
     "correlation_matrices", "cluster_order", "plot_similarity_heatmaps",
@@ -35,27 +36,20 @@ _BURDEN_COLORS = ["#0072B2", "#009E73", "#E69F00", "#D55E00"]
 _VIEW_COLORS = {"pa": "#0072B2", "ap": "#D55E00"}
 
 
-# ---------------------------------------------------------------------------
-# 1 Opening the model: penultimate features, logits and head weights
-# ---------------------------------------------------------------------------
 
 @dataclass
 class ModelInternals:
-    features: np.ndarray        # (N, D) input of the classifier head
-    logits: np.ndarray          # (N, P) pre-sigmoid, dataset order
-    weights: np.ndarray         # (P, D) head weight vectors, dataset order
-    bias: np.ndarray            # (P,)
+    features: np.ndarray
+    # (N, P) pre-sigmoid, dataset order
+    logits: np.ndarray
+    # (P, D) head weight vectors, dataset order
+    weights: np.ndarray
+    # (P,)
+    bias: np.ndarray
     pathologies: list[str]
 
 
 def extract_internals(ctx: XRayContext, batch_size: int = 32, check: bool = True) -> ModelInternals:
-    """Run the model once and record what enters the classifier head.
-
-    A hook on ``model.classifier`` captures its input, so this does not depend
-    on how torchxrayvision names its feature method. The logits are rebuilt
-    from the head weights; ``ctx.scores`` are those logits after sigmoid and
-    the library's operating-point normalisation.
-    """
     model = ctx.model
     head = model.classifier
     captured: list[np.ndarray] = []
@@ -77,7 +71,7 @@ def extract_internals(ctx: XRayContext, batch_size: int = 32, check: bool = True
 
     features = np.concatenate(captured, axis=0).astype(np.float64)
 
-    # Head rows for the pathologies we evaluate, reordered to dataset order
+
     model_idx = [ctx.dataset_to_model_indices_map[i] for i in range(len(ctx.pathologies))]
     weights = head.weight.detach().cpu().numpy()[model_idx].astype(np.float64)
     bias = head.bias.detach().cpu().numpy()[model_idx].astype(np.float64)
@@ -97,12 +91,8 @@ def extract_internals(ctx: XRayContext, batch_size: int = 32, check: bool = True
     return ModelInternals(features, logits, weights, bias, list(ctx.pathologies))
 
 
-# ---------------------------------------------------------------------------
-# 2 Three views of disease similarity
-# ---------------------------------------------------------------------------
-
+# Pearson correlation between columns
 def _corr(X: np.ndarray) -> np.ndarray:
-    """Pearson correlation between columns; constant columns give NaN."""
     with np.errstate(invalid="ignore", divide="ignore"):
         return np.corrcoef(np.asarray(X, dtype=float), rowvar=False)
 
@@ -113,16 +103,7 @@ def _cosine(W: np.ndarray) -> np.ndarray:
 
 
 def correlation_matrices(ctx: XRayContext, internals: ModelInternals) -> dict[str, pd.DataFrame]:
-    """Label co-occurrence, prediction correlation, head-weight cosine, and excess.
 
-    - ``labels``: phi coefficient between the 0/1 ground-truth labels
-      (uncertain and missing labels count as 0, as in ``ctx.labels``).
-    - ``predictions``: correlation between logits across images.
-    - ``weights``: cosine between the head's weight vectors. This is the
-      similarity built into the head itself, independent of the test images.
-    - ``excess``: predictions minus labels. Positive = the model ties two
-      findings together more strongly than the labels do.
-    """
     names = internals.pathologies
     labels = _corr((ctx.labels == 1).astype(float))
     predictions = _corr(internals.logits)
@@ -138,9 +119,8 @@ def correlation_matrices(ctx: XRayContext, internals: ModelInternals) -> dict[st
         "excess": frame(predictions - labels),
     }
 
-
+# Row order from average-linkage clustering on ``1 - similarity``
 def cluster_order(similarity: pd.DataFrame | np.ndarray, return_linkage: bool = False):
-    """Row order from average-linkage clustering on ``1 - similarity``."""
     S = np.asarray(similarity, dtype=float)
     D = 1.0 - np.nan_to_num(S, nan=0.0)
     D = np.clip((D + D.T) / 2.0, 0.0, None)
@@ -151,7 +131,6 @@ def cluster_order(similarity: pd.DataFrame | np.ndarray, return_linkage: bool = 
 
 
 def _heatmap(ax, frame: pd.DataFrame, order, title: str, vlim: float = 1.0, show_y: bool = True):
-    """Diverging heatmap with a neutral midpoint and a value in every cell."""
     values = frame.to_numpy(dtype=float)[np.ix_(order, order)]
     names = [frame.index[i] for i in order]
     im = ax.imshow(values, cmap="RdBu_r", norm=TwoSlopeNorm(vmin=-vlim, vcenter=0, vmax=vlim))
@@ -175,7 +154,6 @@ def plot_similarity_heatmaps(
     order: Optional[Sequence[int]] = None,
     show: bool = True,
 ):
-    """Four heatmaps in one shared row order (clustered on the predictions)."""
     if order is None:
         order = cluster_order(mats["predictions"])
 
@@ -202,12 +180,15 @@ def plot_similarity_heatmaps(
 
 @dataclass
 class SicknessAxis:
-    direction: np.ndarray                 # (D,) unit vector in feature space
-    mean: np.ndarray                      # (D,) feature mean used for centring
-    scores: np.ndarray                    # (N,) centred projection, feature units
+    # (D,) unit vector in feature space
+    direction: np.ndarray
+    # (D,) feature mean used for centring
+    mean: np.ndarray
+    scores: np.ndarray
     method: str
-    pc_scores: np.ndarray                 # (N, n_components) PCA scores of the features
-    explained_variance_ratio: np.ndarray  # (n_components,)
+    pc_scores: np.ndarray
+    # (n_components,)
+    explained_variance_ratio: np.ndarray
 
     @property
     def z(self) -> np.ndarray:
@@ -221,19 +202,7 @@ def compute_axis(
     n_components: int = 10,
     random_state: int = RANDOM_STATE,
 ) -> SicknessAxis:
-    """Define the candidate "sickness axis".
 
-    ``method="pc1"``        first principal component of the features: the
-                            direction along which images differ most. Purely
-                            data-driven, so check ``describe_axis`` to see
-                            whether it tracks disease, view, or something else.
-    ``method="mean_head"``  mean of the normalised head weight vectors: the
-                            direction that raises all findings at once.
-
-    If both methods give similar results, the finding does not depend on how
-    the axis was defined. The sign is fixed so that a higher score means a
-    higher average logit.
-    """
     Z = internals.features
     mean = Z.mean(axis=0)
     n_components = min(n_components, Z.shape[0] - 1, Z.shape[1])
@@ -262,11 +231,10 @@ def compute_axis(
 
 
 def describe_axis(ctx: XRayContext, axis: SicknessAxis) -> pd.Series:
-    """What does the axis track? Run this before calling it a "sickness" axis.
 
-    AUC values treat the axis score as a classifier for the named property;
-    0.5 means the axis carries no information about it.
-    """
+
+    # AUC values treat the axis score as a classifier for the named property;
+     # 0.5 means the axis carries no information about it.
     n_findings = (ctx.labels == 1).sum(axis=1)
     ages = np.asarray(ctx.ages, dtype=float)
     views = np.asarray(ctx.views)
@@ -287,18 +255,12 @@ def describe_axis(ctx: XRayContext, axis: SicknessAxis) -> pd.Series:
         out["AUC for AP (vs PA)"] = float(roc_auc_score(views[frontal] == "ap", s[frontal]))
     return pd.Series(out)
 
-
+# share of each disease logit's variance explained by the axis and by single PCs
 def logit_variance_explained(
     internals: ModelInternals,
     axis: SicknessAxis,
     n_pcs: int = 5,
 ) -> pd.DataFrame:
-    """Share of each disease logit's variance explained by the axis and by single PCs.
-
-    A logit is linear in the features, so the share explained by one direction
-    is the squared correlation between the logit and the score on it. PCs are
-    uncorrelated, so their shares add up (to 1 over all PCs).
-    """
     n_pcs = min(n_pcs, axis.pc_scores.shape[1])
     columns = {"Axis": axis.scores}
     columns.update({f"PC{k + 1}": axis.pc_scores[:, k] for k in range(n_pcs)})
@@ -310,14 +272,13 @@ def logit_variance_explained(
     }
     return pd.DataFrame(table, index=internals.pathologies)
 
-
+# Left: how concentrated the features are. Right: R² of each logit per direction.
 def plot_variance_explained(
     internals: ModelInternals,
     axis: SicknessAxis,
     n_pcs: int = 5,
     show: bool = True,
 ):
-    """Left: how concentrated the features are. Right: R² of each logit per direction."""
     r2 = logit_variance_explained(internals, axis, n_pcs).sort_values("Axis", ascending=False)
 
     fig, (ax_scree, ax_r2) = plt.subplots(
@@ -349,9 +310,6 @@ def plot_variance_explained(
         plt.show()
     return fig
 
-# ---------------------------------------------------------------------------
-# 3c Show twin patients
-# -----
 
 def select_twin_images(
     ctx: XRayContext,
@@ -402,17 +360,14 @@ def select_twin_images(
 
 def line_gauge(value, vmin=0.0, vmax=1.0, label="", ax=None,
                color="#D55E00", low_label="looks healthy", high_label="looks sick"):
-    """A horizontal meter: a grey track from vmin to vmax, filled up to ``value``."""
     ax = plt.gca() if ax is None else ax
     value = float(np.clip(value, vmin, vmax))
 
-    # Track, filled part and marker
     ax.plot([vmin, vmax], [0, 0], color="#DDDDDD", lw=14, solid_capstyle="round")
     ax.plot([vmin, value], [0, 0], color=color, lw=14, solid_capstyle="round")
     ax.plot([value], [0], marker="o", ms=20, color="white",
             markeredgecolor=color, markeredgewidth=3, zorder=3)
 
-    # The reading above the marker, the two ends below the track
     ax.text(value, 0.55, f"{value:.0f}", ha="center", va="bottom",
             fontsize=18, fontweight="bold", color="#222222")
     ax.text(vmin, -0.55, f"{vmin:g}\n{low_label}", ha="left", va="top",
@@ -427,9 +382,8 @@ def line_gauge(value, vmin=0.0, vmax=1.0, label="", ax=None,
     ax.axis("off")
     return ax
 
-
+# Two patients with the same record side by side, each with the model's meter below.
 def plot_twins(ctx: XRayContext, twins: pd.DataFrame, show: bool = True):
-    """Two patients with the same record side by side, each with the model's meter below."""
     n = len(twins)
     fig, axes = plt.subplots(
         2, n, figsize=(5.2 * n, 7.6), squeeze=False, layout="constrained",
@@ -460,9 +414,6 @@ def plot_twins(ctx: XRayContext, twins: pd.DataFrame, show: bool = True):
         plt.show()
     return fig
 
-# ---------------------------------------------------------------------------
-# 3b Image ruler: what does "further along the axis" look like?
-# ---------------------------------------------------------------------------
 
 def select_ruler_images(
     ctx: XRayContext,
@@ -470,12 +421,6 @@ def select_ruler_images(
     percentiles: Sequence[float] = (5, 25, 50, 75, 95),
     views: Sequence[str] = ("pa", "ap"),
 ) -> pd.DataFrame:
-    """Pick one image per view and percentile by a fixed rule.
-
-    The percentiles are taken over the whole sample, so both views are
-    compared at the same axis positions. For each position the image of that
-    view with the closest axis score is chosen; an image is used only once.
-    """
     z = axis.z
     all_views = np.asarray(ctx.views)
     ages = np.asarray(ctx.ages)
@@ -512,13 +457,6 @@ def plot_axis_image_ruler(
     bins: int = 60,
     show: bool = True,
 ):
-    """Example X-rays along the axis: first view above the ruler, second below.
-
-    The middle panel is the ruler: the axis score in SD, with the score
-    distribution of each view. Dashed lines mark the percentiles of the whole
-    sample; each thumbnail is connected to its own position.
-    Returns ``(figure, selection)`` so the chosen images can be reported.
-    """
     selection = select_ruler_images(ctx, axis, percentiles, views)
     z = axis.z
     all_views = np.asarray(ctx.views)
@@ -528,7 +466,6 @@ def plot_axis_image_ruler(
     gs = GridSpec(3, n, figure=fig, height_ratios=[1, 0.5, 1])
     ax_ruler = fig.add_subplot(gs[1, :])
 
-    # Ruler: one outline per view, same bins
     edges = np.linspace(np.percentile(z, 0.5), np.percentile(z, 99.5), bins + 1)
     centers = (edges[:-1] + edges[1:]) / 2
     top = 0.0
@@ -551,7 +488,6 @@ def plot_axis_image_ruler(
     ax_ruler.spines[["top", "right", "left"]].set_visible(False)
     ax_ruler.legend(frameon=False, loc="upper left", title="View")
 
-    # Thumbnails: first view above the ruler, the others below
     for row, view in zip([0, 2], views):
         picks = selection[selection["view"] == view].reset_index(drop=True)
         for col, pick in picks.iterrows():
@@ -572,7 +508,6 @@ def plot_axis_image_ruler(
             if col == 0:
                 ax.set_ylabel(f"{view.upper()} view", fontsize=13, labelpad=10)
 
-            # Line from the thumbnail to its position on the ruler
             above = row == 0
             fig.add_artist(ConnectionPatch(
                 xyA=(0.5, 0.0 if above else 1.0), coordsA=ax.transAxes,
@@ -587,16 +522,7 @@ def plot_axis_image_ruler(
     return fig, selection
 
 
-# ---------------------------------------------------------------------------
-# 4 Age and view along the axis
-# ---------------------------------------------------------------------------
-
 def axis_covariate_frame(ctx: XRayContext, axis: SicknessAxis) -> pd.DataFrame:
-    """One row per image with a known age and an AP/PA view.
-
-    ``axis_z`` is the axis score in standard deviations over the whole sample.
-    ``n_findings`` is the number of positive ground-truth labels.
-    """
     df = pd.DataFrame({
         "axis_z": axis.z,
         "age": np.asarray(ctx.ages, dtype=float),
@@ -614,14 +540,6 @@ def plot_axis_by_age_and_view(
     min_group_size: int = 20,
     show: bool = True,
 ):
-    """Mean axis score by age group, one line per number of findings, PA next to AP.
-
-    Comparing images with the same number of findings is the point: older
-    and AP patients are sicker on average, so a raw age or view trend alone
-    would not show that the model treats them differently. If the lines rise
-    with age *within* one finding count, the model pushes older patients along
-    the axis beyond what their labels explain.
-    """
     df = df.copy()
     labels = [f"{int(lo)}-{int(hi) - 1}" for lo, hi in zip(age_bins[:-2], age_bins[1:-1])]
     labels.append(f"{int(age_bins[-2])}+")
@@ -672,14 +590,7 @@ def axis_regression(
     n_boot: int = 500,
     random_state: int = RANDOM_STATE,
 ) -> pd.DataFrame:
-    """Linear model: axis score ~ age + view + sex + number of findings.
-
-    Coefficients are in standard deviations of the axis score: per 10 years
-    of age, for AP instead of PA, for female instead of male, and per extra
-    finding. Intervals are 95% bootstrap percentiles over images. They are
-    too narrow if the sample has duplicate images or several images per
-    patient, so load with ``sample_with_replacement=False``.
-    """
+    # Linear model: axis score ~ age + view + sex + number of findings
     df = df[df["female"].isin([0.0, 1.0])]
     y = df["axis_z"].to_numpy()
     X = np.column_stack([
@@ -703,16 +614,8 @@ def axis_regression(
     return pd.DataFrame({"coefficient": coef, "ci_low": lo, "ci_high": hi}, index=names)
 
 
-# ---------------------------------------------------------------------------
-# 5 What is left without the axis
-# ---------------------------------------------------------------------------
-
+# Logits after projecting the axis out of the features.
 def remove_axis(internals: ModelInternals, axis: SicknessAxis) -> np.ndarray:
-    """Logits after projecting the axis out of the features.
-
-    Equivalent to ``(features - scores * direction) @ W.T + b``: each image
-    keeps everything except its position along the axis.
-    """
     return internals.logits - np.outer(axis.scores, internals.weights @ axis.direction)
 
 
@@ -721,12 +624,6 @@ def plot_residual_structure(
     residual_logits: np.ndarray,
     show: bool = True,
 ):
-    """Prediction correlation before and after removing the axis, plus the residual tree.
-
-    Both heatmaps use the row order of the residual clustering. If the
-    "opacity" and "local feature" findings form two branches of the tree, that
-    split is what the model knows beyond the general axis.
-    """
     names = internals.pathologies
     before = pd.DataFrame(_corr(internals.logits), index=names, columns=names)
     after = pd.DataFrame(_corr(residual_logits), index=names, columns=names)
@@ -757,12 +654,6 @@ def auc_table(
     logit_sets: dict[str, np.ndarray],
     mask: Optional[np.ndarray] = None,
 ) -> pd.DataFrame:
-    """ROC-AUC per pathology for each set of logits; ``mask`` picks a subgroup.
-
-    Use it to compare original and axis-removed logits, and with a mask
-    (for example ``ctx.ages >= 70``) to see whether removing the axis changes
-    the gap between age groups or views.
-    """
     mask = np.ones(len(ctx.labels), dtype=bool) if mask is None else np.asarray(mask, dtype=bool)
     rows = {}
     for j, pathology in enumerate(ctx.pathologies):

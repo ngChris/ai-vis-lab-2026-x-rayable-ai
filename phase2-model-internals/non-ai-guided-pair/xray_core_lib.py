@@ -29,6 +29,7 @@ from sklearn.metrics import (
 )
 import umap.umap_ as umap
 
+# public names
 __all__ = [
     # constants
     "DEVICE", "RANDOM_STATE", "MAX_NUMBER_OF_DATA", "THRESHOLD", "MODEL_NAME",
@@ -62,10 +63,8 @@ __all__ = [
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-# Fixed seed for reproducibility
 RANDOM_STATE = 42
 
-# From the ~65 000 images we only load a subset
 MAX_NUMBER_OF_DATA = 10000
 
 # or use 0.5
